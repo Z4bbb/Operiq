@@ -53,14 +53,37 @@ None of these are installed or implemented yet. The MVP is a weekly batch pipeli
 ## Project Structure
 
 ```text
-backend/    Pipeline modules (planned)
-frontend/   Report viewer (deferred)
-data/       raw/, processed/, synthetic/ datasets
-docs/       product/, architecture/, adr/, learning/, agents/
-tests/      Automated tests
-scripts/    Utility scripts
+backend/operiq/      Pipeline: generator, conformance, netsales, detector, evidence, report, cli
+backend/operiq/db/   PostgreSQL schema and loader (written, not yet run; see Milestone 1)
+frontend/            Report viewer (deferred)
+data/                raw/, processed/, synthetic/ datasets (generated files are git-ignored)
+docs/                product/, architecture/, adr/, learning/, agents/
+tests/               Automated tests (unittest-compatible; also run by pytest)
+scripts/             Utility scripts
+docker-compose.yml   Local PostgreSQL (not yet started)
 ```
 
 ## Status
 
-**Planning and specification.** The product direction, architecture decisions, and data contract are documented. No application code has been implemented yet; the first milestone is a thin end-to-end slice (a small synthetic dataset, the schema, the detector, and a template report for one scenario).
+**Milestone 1 implemented** (a thin end-to-end slice); Milestones 2 to 5 are not started.
+
+### Milestone 1: what exists
+
+`generate` builds a reproducible, labeled-synthetic dataset (two branches, 20 weeks, one injected net-sales shortfall in the last week of one branch; the other branch is a control). `run` validates it against the sales-and-returns subset of the data contract, computes daily and weekly net sales, applies the ADR-0004 detector, and writes an evidence package (JSON, every figure traceable to source record IDs) and a deterministic template report. Ground truth is written to a separate directory and is never read by the pipeline. There is no LLM, no inventory or returns investigation, and no recommendation yet, so the report states *what* happened, not *why*.
+
+```text
+# from the repository root (Python 3.10+, standard library only for the core)
+set PYTHONPATH=backend                      (PowerShell: $env:PYTHONPATH="backend")
+python -m operiq generate --out data/synthetic/dev --truth-out data/synthetic/dev-truth
+python -m operiq run --dataset data/synthetic/dev --branch B01 --as-of 2026-05-25T06:00:00Z --out data/processed/dev
+python -m unittest discover -s tests -t tests
+```
+
+### Milestone 1: provisional choices and limits
+
+These are not product decisions; each is the narrowest choice that unblocked implementation and is open to revision.
+
+- Detector parameters are untuned placeholders: score multiple 3, materiality 5%, and the number of rolling-origin errors used (8). The ADR requires "at least 8"; using exactly 8 is a provisional choice. A spread of exactly zero is treated as "no reliable baseline".
+- A record missing a required field is rejected (`missing required field`); an event outside declared coverage is accepted and flagged. Both are unresolved in the spec.
+- Not implemented: corrections (`replace`/`void`, rejected as unsupported), inventory movements, purchase orders, operating schedules, and the contract's other groups. Currency is one declared synthetic currency (`XTS`).
+- The core uses only the standard library; Pandas is not used yet (the calculations are small, and installing it needs approval). The PostgreSQL schema and loader exist but have not been run against a database, because PostgreSQL is not installed here; their live tests are skipped unless `OPERIQ_TEST_DATABASE_URL` is set.

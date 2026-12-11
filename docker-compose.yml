@@ -1,0 +1,18 @@
+# Local PostgreSQL for Operiq development. NOT started or tested yet: Docker
+# Desktop was not running and PostgreSQL has not been approved for installation
+# in this environment. The password is deliberately not committed; export it
+# first, e.g.  OPERIQ_DB_PASSWORD=<choose one>  docker compose up -d db
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: operiq
+      POSTGRES_PASSWORD: ${OPERIQ_DB_PASSWORD:?set OPERIQ_DB_PASSWORD before starting}
+      POSTGRES_DB: operiq
+    ports:
+      - "127.0.0.1:5432:5432"   # local only
+    volumes:
+      - operiq-pgdata:/var/lib/postgresql/data
+
+volumes:
+  operiq-pgdata:

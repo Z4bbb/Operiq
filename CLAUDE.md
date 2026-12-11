@@ -2,11 +2,11 @@
 
 ## Project
 
-Operiq is an AI-powered Business Operations Intelligence Platform ("From operational signals to intelligent action."). The MVP explains why a retail branch's weekly net sales deviated from expectation: it detects the deviation statistically, investigates it with a deterministic pipeline, and produces an evidence-based report that says so when the evidence is insufficient. It is a portfolio and learning project on labeled synthetic data. Current status: planning complete, no application code yet (see README.md).
+Operiq is an AI-powered Business Operations Intelligence Platform ("From operational signals to intelligent action."). The MVP explains why a retail branch's weekly net sales deviated from expectation: it detects the deviation statistically, investigates it with a deterministic pipeline, and produces an evidence-based report that says so when the evidence is insufficient. It is a portfolio and learning project on labeled synthetic data. Current status: Milestone 1 (thin vertical slice) implemented; see README.md.
 
 Read before working: `GLOSSARY.md` (use its terms), `docs/adr/` (decisions and rationale), `docs/product/discovery-summary.md` (decided vs assumed vs deferred, and the specification order), and `.scratch/data-contract-and-schema/spec.md` when working on data or schema.
 
-## Technology scope (none installed yet)
+## Technology scope (Milestone 1 core is standard-library only; nothing else installed yet)
 
 - **MVP:** Python + Pandas, PostgreSQL, DeepSeek API, Docker. Weekly batch pipeline with a CLI.
 - **Deferred** (only when its trigger in ADR-0006 is met): FastAPI, scikit-learn, LangGraph, React + TypeScript, n8n.
