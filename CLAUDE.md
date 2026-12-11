@@ -4,7 +4,7 @@
 
 Operiq is an AI-powered Business Operations Intelligence Platform ("From operational signals to intelligent action."). The MVP explains why a retail branch's weekly net sales deviated from expectation: it detects the deviation statistically, investigates it with a deterministic pipeline, and produces an evidence-based report that says so when the evidence is insufficient. It is a portfolio and learning project on labeled synthetic data. Current status: planning complete, no application code yet (see README.md).
 
-Read before working: `GLOSSARY.md` (use its terms), `docs/adr/` (decisions and rationale), `docs/product/discovery-summary.md` (decided vs assumed vs deferred, and the specification order).
+Read before working: `GLOSSARY.md` (use its terms), `docs/adr/` (decisions and rationale), `docs/product/discovery-summary.md` (decided vs assumed vs deferred, and the specification order), and `.scratch/data-contract-and-schema/spec.md` when working on data or schema.
 
 ## Technology scope (none installed yet)
 
@@ -34,8 +34,15 @@ Read before working: `GLOSSARY.md` (use its terms), `docs/adr/` (decisions and r
 ## Restrictions
 
 - Do not install dependencies, initialize frameworks, or modify the database without explicit approval.
-- Do not stage, commit, or push Git changes. The developer handles Git manually.
 - Do not read, open, or search the held-out world or its ground truth (stored outside the working tree; see ADR-0005) before the frozen evaluation. Protection is procedural, so this applies to you.
+
+## Git workflow
+
+- Stage, commit, and push meaningful completed updates and milestones to the configured remote.
+- Write descriptive commit messages.
+- Stage only the files intended for the change, by name. Preserve unrelated user changes and never commit secrets or local settings.
+- Never force-push and never rewrite or reset existing history.
+- Stop and report unexpected Git states, conflicts, or rejected pushes instead of resolving them silently.
 
 ## Agent skills
 

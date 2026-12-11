@@ -4,7 +4,7 @@ Status: ready-for-agent
 
 Specification item 1 of the Operiq specification order (`docs/product/discovery-summary.md`). It defines what data a retailer must provide, what each record means, and what the system observably does with it. It is a contract, not an implementation: no schema statements, application code or datasets are part of it.
 
-Terms follow `GLOSSARY.md`. Consequential decisions follow ADR-0001 to ADR-0006. Every statement is labeled **Decided** (accepted by the developer in the Q-S1 to Q-S12 session), **Assumption** (adopted here to make the contract coherent, not separately discussed, needs confirmation), or **Unresolved** (deliberately not decided). Section "Conflicts and ambiguities found" lists what needs review before this spec is used. The `ready-for-agent` label was requested by the developer. Section "Unresolved items and what they block" classifies which open items must be confirmed before Milestone 1, which must be settled before the held-out world is frozen (ADR-0005), and which belong to other specs. Correction-mechanics discovery is closed (Q-S12): rarer correction edge cases are deferred, not pending.
+Terms follow `GLOSSARY.md`. Consequential decisions follow ADR-0001 to ADR-0006. Every statement is labeled **Decided** (accepted by the developer in the Q-S1 to Q-S12 session), **Assumption** (adopted to make the contract coherent, not separately discussed, needs confirmation), or **Unresolved** (deliberately not decided). The six Milestone 1 assumptions were approved afterwards and are recorded as decisions A1 to A6, so no Assumption items remain. Section "Conflicts and ambiguities found" lists what needs review before this spec is used. The `ready-for-agent` label was requested by the developer. Section "Unresolved items and what they block" classifies which open items must be settled before the held-out world is frozen (ADR-0005) and which belong to other specs. Correction-mechanics discovery is closed (Q-S12): rarer correction edge cases are deferred, not pending.
 
 ## Problem Statement
 
@@ -81,10 +81,15 @@ The contract keeps records immutable, separates three kinds of time, makes cover
 59. As an operations manager, I want an accepted return whose original sale is later voided to stay accepted and be flagged, so that net sales is never changed by a quality rule and the broken link is still visible.
 60. As an evaluator, I want a batch whose ingestion time goes backwards rejected in full and preserved in the result, so that an as-of view never contains a record referring to something not yet ingested.
 61. As a retailer's data steward, I want to re-enter a mistakenly voided record under a new identifier with a traceable link to the old one, so that the history stays honest without reviving the voided chain.
+62. As an operations manager, I want each sale and return to be one transaction with its own lines, so that a whole transaction can be corrected or voided as a unit.
+63. As a developer, I want a sale line's value always derived from its quantity and charged unit price, so that no stored total can contradict the line.
+64. As a retailer's data steward, I want to be told that identifiers must be unique across all my branches, so that I namespace them in the export instead of colliding silently.
+65. As an evaluator, I want a dataset's snapshot identity derived from its identifier and last included batch, so that a growing dataset needs no hand-maintained version.
+66. As an evaluator, I want generation seeds and generator settings kept out of the dataset the pipeline reads, so that the pipeline can never learn how a world was built.
 
 ## Implementation Decisions
 
-Index of the eleven decisions made in the session, and where each appears:
+Index of the twelve decisions made in the session (Q-S1 to Q-S12), and the six Milestone 1 assumption decisions (A1 to A6) recorded afterwards, and where each appears:
 
 | Decision | Subject | Section |
 |---|---|---|
@@ -100,6 +105,12 @@ Index of the eleven decisions made in the session, and where each appears:
 | Q-S10 | Required and supporting data per path | Path readiness |
 | Q-S11 | Data-quality conditions | Data-quality conditions |
 | Q-S12 | Corrections and chains | Corrections and chains (Q-S12); catalogs in Data-quality conditions |
+| A1 | Header-and-line structure for sales and returns | Sales and returns (Q-S5) |
+| A2 | Sale line value derived from quantity and charged unit price | Sales and returns (Q-S5) |
+| A3 | One source system per data group; dataset-wide identifier uniqueness | Records and identity (Q-S2) |
+| A4 | Constant branch time zone within a dataset | Time (Q-S1) |
+| A5 | `source_recorded_at` on transactional records only | Records and identity (Q-S2) |
+| A6 | Dataset header and derived snapshot identity | Datasets and batches (Q-S3) |
 
 ### Seam and interface
 
@@ -128,12 +139,12 @@ The as-of time is an input to the computation. **Unresolved:** which as-of time 
 - **MVP limitation:** an operating day does not cross local midnight. Overnight operations are deferred.
 - Operating-hours validation is event-type-aware. Sales and returns are expected during operating hours. Supplier receipts and adjustments may legitimately fall outside them. An event is flagged only when an expectation exists and is broken; if no expectation can be established, it is not flagged.
 
-**Assumption.** A branch's time zone does not change within a dataset. Relocation or a zone change is deferred.
+**Decided (A4).** Each branch has one constant IANA time zone throughout a dataset. Effective-dated time zone changes are outside the MVP. Because reference data corrections are Unresolved, a wrongly supplied zone cannot be corrected within the MVP contract.
 
 ### Records and identity (Q-S2)
 
 **Decided.**
-- Every record has a stable source identifier, unique within its entity (and source system). A record without one is rejected.
+- Every record has a stable source identifier, unique within its entity across the entire dataset, including across branches (A3). A record without one is rejected.
 - Accepted records are immutable. The contract has no update operation.
 - An identical resend is accepted once, noted as informational, and has no effect on derived values.
 - A conflicting resend (same identifier, different content) is rejected. The original stays in force.
@@ -143,9 +154,9 @@ The as-of time is an input to the computation. **Unresolved:** which as-of time 
 - A later correction never rewrites an earlier as-of result.
 - Late source recording and late ingestion are reported separately.
 
-**Assumption.** One source system per data group in a dataset, so source identifiers are unique within their entity. Multiple source systems per group are not supported in the MVP.
+**Decided (A3).** One source system per data group in a dataset. Identifiers must be unique within their entity across the entire dataset, including across branches; the export layer is responsible for providing appropriately namespaced identifiers. Multiple source systems per group are not supported in the MVP. Two records of one entity with the same identifier are therefore a resend (identical content) or a conflict (different content), even when they belong to different branches.
 
-**Assumption.** Transactional records (sales, returns, inventory movements, purchase orders and their lines) carry `event_at` and `source_recorded_at` (a void carries no `event_at`). Reference data, schedules, exceptions and coverage declarations carry only the batch's `ingested_at` and, where relevant, an effective date. Not separately discussed.
+**Decided (A5).** `source_recorded_at` is required for transactional records (sales, returns, inventory movements, purchase orders and their lines), including corrections and voids. A void carries no `event_at`. It is not required for reference data (branches, products, suppliers), operating schedules, exceptions, or coverage declarations, which carry only the batch's `ingested_at` and, where relevant, an effective date. The result of a transactional record lacking a required field is Unresolved (see "Unresolved items and what they block").
 
 **Decided (Q-S12).** Correction mechanics are defined in "Corrections and chains (Q-S12)". Reference data corrections (branch, product, supplier) remain outside that mechanism and are Unresolved.
 
@@ -162,7 +173,7 @@ The as-of time is an input to the computation. **Unresolved:** which as-of time 
 
 **Decided.** A rejected submission with a missing or invalid identifier is still traceable to its source row or submission. Every submitted item therefore carries its batch and its position within the batch.
 
-**Assumption (derived from CLAUDE.md and ADR-0005, "Execution provenance").** A dataset carries a header with a dataset identifier and version, the contract version, and a marker stating whether it is synthetic. Not separately discussed.
+**Decided (A6).** A dataset carries a header with `dataset_id`, `contract_version`, and a synthetic-data marker (required by `CLAUDE.md`). There is no manually maintained dataset version. **Snapshot identity** is derived from the dataset identifier and the last batch included, so a dataset that grows by a batch has a new snapshot identity without any stored field changing. Generation seeds and generator configuration are kept in the generator manifest and execution provenance, not in the pipeline's input contract, so the pipeline never sees how a world was generated (ADR-0005).
 
 ### References (Q-S4)
 
@@ -253,9 +264,9 @@ The as-of time is an input to the computation. **Unresolved:** which as-of time 
 - Returns with no original sale date appear in an explicit `unattributed` group in the original-sale-week breakdown. They are never dropped or given an invented date.
 - Unit price on a sale line is the actual price charged.
 
-**Assumption.** A sale has a header (branch, `event_at`, `source_recorded_at`) and lines (product, whole-unit quantity above zero, unit price charged). A return mirrors this: a header with branch and times, and lines carrying product, quantity, refund amount, link state, and the original sale line reference when linked. The line-level phrasing in the decisions is consistent with this but did not settle the header structure.
+**Decided (A1).** Sales and returns use transaction headers and lines. Headers carry transaction-level information (branch, `event_at`, `source_recorded_at`). Lines carry product-level quantities, prices or refund amounts, and applicable references: a sale line has a product, a whole-unit quantity above zero, and the unit price actually charged; a return line has a product, a whole-unit quantity above zero, a refund amount, a link state, and the original sale line reference when linked.
 
-**Assumption.** The value of a sale line is quantity multiplied by the unit price charged, with no separate discount field.
+**Decided (A2).** The value of a sale line is derived as quantity multiplied by the actual unit price charged. No separately stored or editable line total exists. Discounts are reflected in the charged unit price for MVP purposes, and there is no discount field. A return's value is its own refund amount (above), not derived from a sale price. Currency and tax treatment remain Unresolved; Milestone 1 uses one explicitly declared synthetic currency.
 
 **Unresolved:** currency (a single currency per dataset is the likely case, not decided); tax treatment, namely whether amounts are inclusive or exclusive of tax; whether branch and product carry display names (a report-contract question); the vocabulary of return reasons (closed set or source-supplied codes) and the `unspecified` handling.
 
@@ -389,6 +400,7 @@ The label "target not effective" is retired. It is split into `correction target
 - Path readiness: all three statuses, `not investigated` versus `nothing found`, readiness separate from eligibility.
 - Data-quality flags: scope, exclusion from estimates, no effect on net sales, event-type-aware timing.
 - Determinism and provenance: the same input gives the same result; the result carries the contract version and record-level provenance.
+- Transaction structure and identity (A1 to A6): headers and lines; derived line value with no stored total; identifier uniqueness across branches; one constant time zone per branch; `source_recorded_at` required for transactional records and corrections and not for reference data, schedules, exceptions or coverage declarations; header contents and derived snapshot identity.
 
 **Acceptance criteria.**
 
@@ -408,6 +420,10 @@ The label "target not effective" is retired. It is split into `correction target
 14. A new reference to a chain ending in a void, or to a line under a voided parent, is rejected; an already-accepted record in the same situation stays accepted, keeps its value, and is flagged, with net sales unchanged.
 15. A batch whose `ingested_at` is below the running maximum is rejected in full and preserved, does not change the running maximum, and a later batch at or above the maximum is accepted. Batches are not reordered.
 16. A cancelled purchase order line remains in the effective record set and can be reinstated by a later replacement.
+17. Sales and returns load as transactions with lines. A sale line's value equals its quantity times its charged unit price, and no stored line total exists to disagree with it.
+18. Two records of one entity with the same identifier and different content are conflicting even when they belong to different branches; identical content is a resend.
+19. The conformance result reports `dataset_id`, `contract_version`, and the snapshot identity (dataset identifier plus last included batch). The dataset contains no generation seed or generator configuration.
+20. Reference data, schedules, exceptions and coverage declarations are not required to carry `source_recorded_at`; transactional records, corrections and voids carry it.
 
 **Prior art.** None. The repository has no application code or tests yet. Tests need a real PostgreSQL instance; Docker and PostgreSQL are prerequisites and are **not installed**. `CLAUDE.md` forbids installing dependencies or modifying a database without explicit approval.
 
@@ -437,15 +453,15 @@ None was silently resolved. Items 1 to 3 were found by the first cross-check and
 5. **Events outside declared coverage.** Records dated before a coverage start, or after `complete through`, are not covered by the Q-S9 to Q-S11 decisions. How they are handled (reject, flag, ignore) is open.
 6. **Sale with no linked sale movement.** Q-S11 flags a quantity mismatch between a sale movement and its sale line. A sale line with no movement at all is not in the catalog.
 7. **Timing expectation of linked movements.** Sales and returns are expected in operating hours, receipts and adjustments are not. Whether `sale` and `return restock` movements inherit their parent's expectation, and whether `opening balance` has none, was not decided. A reasonable default is that they inherit it and are flagged only on the originating record to avoid double flags.
-8. **README.** `README.md` still describes AI agents investigating anomalies and lists the full planned stack. It conflicts with ADR-0001 and ADR-0006 and has not been reconciled. It does not affect this contract.
+8. **Resolved. README.** `README.md` described AI agents investigating anomalies and listed the full planned stack, conflicting with ADR-0001 and ADR-0006. It was aligned with the accepted MVP direction.
 9. **Status label.** The spec carries `ready-for-agent` as requested. The classification below says which open items block what.
 10. **Sale movement links.** Q-S6 says sale movements are "linked" to sale lines, without saying whether the link is mandatory for each movement type. The `references an ineffective record` flag does not resolve this.
 
 ### Unresolved items and what they block
 
-Nothing below is decided. Classification is the author's proposal for review.
+Nothing in the lists below is decided. Classification is the author's proposal for review.
 
-**Assumptions to confirm before Milestone 1 coding** (they shape the sales and returns schema and the dataset): return header and line structure; sale line value as quantity times unit price charged; one source system per data group; branch time zones constant within a dataset; `source_recorded_at` applying to transactional records only; the dataset header (dataset and contract version, synthetic marker).
+**Milestone 1 assumptions: settled.** A1 to A6 are decided (see the sections above). Milestone 1 uses one explicitly declared synthetic currency.
 
 **Must be settled before the held-out world is frozen** (they change acceptance behavior or amounts, so they must be stable before the contract is):
 - Currency and tax treatment.
@@ -457,6 +473,7 @@ Nothing below is decided. Classification is the author's proposal for review.
 - Reference data corrections and whether reference data changes over time (for example a product's category).
 - Representation of correction chains and of rejected-record-to-resubmission history in the conformance result.
 - Return reason vocabulary.
+- The outcome for a record missing a required field or carrying an otherwise invalid field value. The Q-S11 catalog names specific rejections but has no general reason for this; found during the consistency review and not decided here.
 
 **Carried into other specs** (do not block the contract):
 - Cancellation time, whole-order cancellation, receipts against cancelled lines, and how cancelled lines are excluded from outstanding-order and supplier-delay interpretation (investigation spec).

@@ -40,7 +40,7 @@ Output of the product discovery session. It keeps three statuses apart: **Decide
 
 ## Deferred to the specification
 
-- The data contract and schema are specified in `.scratch/data-contract-and-schema/spec.md` (decisions Q-S1 to Q-S12: time and weeks, records and corrections, batches, returns, inventory ledger, purchase orders, operating hours, coverage, path readiness, data-quality conditions). Its remaining unresolved items are listed there.
+- The data contract and schema are specified in `.scratch/data-contract-and-schema/spec.md` (decisions Q-S1 to Q-S12 and assumption decisions A1 to A6: time and weeks, records and corrections, batches, returns, inventory ledger, purchase orders, operating hours, coverage, path readiness, data-quality conditions). Its remaining unresolved items are listed there.
 - Deviation multiplier, materiality percentage, and bias-warning threshold (set from development-world results).
 - Fallbacks not yet chosen: zero or near-zero scaled MAD; fewer than eight eligible errors after exclusions; missing observations and the minimum per window; products with no fully available day; new branches and products; undefined bias percentage when expected net sales is zero or negative.
 - Retail sector for the synthetic world, scenario counts, confidence-interval method, and generator realism checks.

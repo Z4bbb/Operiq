@@ -18,6 +18,16 @@ _Avoid_: Revenue, net revenue
 The minimum set of operational records and history a retailer must provide for Operiq to run: sales and returns, inventory movements (which include supplier receipts), purchase orders, operating schedules, and coverage declarations.
 _Avoid_: Data requirements, input schema
 
+**Ingestion batch**:
+An ordered group of records made available to Operiq together, with an identifier and an ingestion time. A dataset is a sequence of ingestion batches.
+
+**Dataset snapshot**:
+A dataset as of its last included ingestion batch, identified by the dataset identifier and that batch.
+_Avoid_: Dataset version
+
+**Coverage declaration**:
+The source's assertion, per branch and data group, of the business dates for which its records are complete. Inside coverage, no record means no activity occurred; outside it, activity is unknown.
+
 **Movement ledger**:
 The timestamped record of every change to a product's quantity at a branch; the source of truth for stock levels.
 _Avoid_: Stock log, inventory snapshot
@@ -169,4 +179,4 @@ What a product would have sold had it been in stock. Known only in synthetic wor
 The separate per-dimension evaluation results, each with its underlying counts. There is no composite score.
 
 **Execution provenance**:
-The record of what produced a result: world and dataset version, seed and configuration, code version, analytics and threshold versions, and model and provider where a language model was involved.
+The record of what produced a result: world and dataset snapshot, seed and configuration, code version, analytics and threshold versions, and model and provider where a language model was involved.

@@ -4,45 +4,57 @@
 
 ## Overview
 
-Operiq is an AI-powered Business Operations Intelligence Platform. It is intended to monitor business data, detect unusual operational patterns, investigate potential problems with AI agents, and produce evidence-based insights and recommendations for decision-makers.
+Operiq is a Business Operations Intelligence project for retail. The MVP explains why a branch's weekly net sales deviated from expected performance. It detects the deviation with deterministic statistics, investigates it through a fixed pipeline that gathers evidence, stores a structured evidence package, and produces a report in which a language model only narrates that package. When the evidence cannot explain a deviation, the report says so.
+
+It is a portfolio and learning project. It runs on labeled synthetic data and is evaluated against a held-out synthetic world with a multi-dimensional scorecard.
 
 ## Initial Use Case: Retail Operations
 
-The first focus is retail operations, for example:
+The first focus is one weekly question for multi-branch retailers whose systems already record sales, returns, inventory movements, and supplier orders: *why did this branch's net sales deviate from expectation last week?*
 
-- Monitoring sales, inventory, and fulfillment signals
-- Detecting anomalies such as unexpected sales drops or stock irregularities
-- Investigating likely causes using available evidence
-- Presenting findings and recommended actions to decision-makers
+- A statistical baseline decides whether a deviation is worth investigating.
+- Two deterministic investigation paths gather evidence: inventory availability (with supplier delays as supporting evidence) and abnormal returns.
+- Lost-sales figures are estimates and are never forced to add up to the deviation. The report states what remains unexplained.
+- The language model has no data access. Every claim in its narration cites an evidence item, and a validator checks it. A template report is the fallback.
+- Recommendations come from a closed catalog of verification, investigation, and data-collection actions. They are not operational advice.
 
-## Planned Technology Stack
+## Technology Scope
 
-| Area | Technology |
-|---|---|
-| Backend | Python, FastAPI |
-| AI orchestration | LangGraph |
-| LLM | DeepSeek API |
-| Data processing | Pandas |
-| Machine learning | Scikit-learn |
-| Database | PostgreSQL |
-| Frontend | React, TypeScript |
-| Automation | n8n |
-| Deployment | Docker |
+| Area | Technology | MVP |
+|---|---|---|
+| Language and data processing | Python, Pandas | Yes |
+| Database | PostgreSQL | Yes |
+| LLM | DeepSeek API (narration only) | Yes |
+| Deployment | Docker | Yes |
+| Backend API | FastAPI | Deferred until a real consumer exists |
+| Machine learning | Scikit-learn | Deferred until a model beats the statistical baseline |
+| Agent orchestration | LangGraph | Deferred to a separately evaluated agent experiment |
+| Frontend | React, TypeScript | Deferred until the analytics are validated |
+| Automation | n8n | Deferred |
 
-These are planned technologies; none are installed or implemented yet.
+None of these are installed or implemented yet. The MVP is a weekly batch pipeline with a command-line interface, not a continuously monitoring service.
 
 ## Objectives
 
-- Detect operational anomalies using deterministic analytics and traditional ML.
-- Use AI agents to investigate anomalies and explain them in context.
-- Keep findings grounded in evidence, separating facts, hypotheses, and recommendations.
-- Build a maintainable, modular, and well-tested platform.
+- Detect weekly net sales deviations using deterministic analytics.
+- Investigate them with a deterministic evidence pipeline, and let the LLM only narrate the stored evidence.
+- Keep findings grounded in evidence, separating confirmed findings, possible explanations, and unsupported hypotheses.
+- Evaluate honestly on a held-out synthetic world, reporting failures as well as successes.
+- Treat an agentic investigation workflow as a separate experiment that must beat the fixed pipeline before it is adopted.
+- Build a maintainable, modular, and well-tested system.
+
+## Documentation
+
+- `GLOSSARY.md`: the project's domain terms.
+- `docs/adr/`: architecture decision records.
+- `docs/product/discovery-summary.md`: what is decided, assumed, and deferred, and the specification order.
+- `.scratch/data-contract-and-schema/spec.md`: the data contract and schema specification.
 
 ## Project Structure
 
 ```text
-backend/    Backend service (planned)
-frontend/   Web interface (planned)
+backend/    Pipeline modules (planned)
+frontend/   Report viewer (deferred)
 data/       raw/, processed/, synthetic/ datasets
 docs/       product/, architecture/, adr/, learning/, agents/
 tests/      Automated tests
@@ -51,4 +63,4 @@ scripts/    Utility scripts
 
 ## Status
 
-**Initial setup.** The project directory and foundational files exist. No application functionality has been implemented yet.
+**Planning and specification.** The product direction, architecture decisions, and data contract are documented. No application code has been implemented yet; the first milestone is a thin end-to-end slice (a small synthetic dataset, the schema, the detector, and a template report for one scenario).
