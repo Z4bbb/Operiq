@@ -18,6 +18,15 @@ _Avoid_: Revenue, net revenue
 The minimum set of operational records and history a retailer must provide for Operiq to run: sales and returns, inventory movements (which include supplier receipts), purchase orders, operating schedules, and coverage declarations.
 _Avoid_: Data requirements, input schema
 
+**Public dataset**:
+Real-world data published by a third party under a stated license; the primary application data. Not data from a customer.
+
+**Dataset adapter**:
+The code that turns one source dataset into contract-conforming data, recording what it derived or assumed.
+
+**Canonical model**:
+The source-independent record structures that all analytics read.
+
 **Ingestion batch**:
 An ordered group of records made available to Operiq together, with an identifier and an ingestion time. A dataset is a sequence of ingestion batches.
 
@@ -54,6 +63,9 @@ _Avoid_: Current data
 **Monitored week**:
 The week whose net sales Operiq tests against expectation, normally the previous week.
 
+**Monitored week incomplete**:
+The outcome when the monitored week is not fully inside declared coverage. A matter of data readiness; nothing is computed.
+
 **Expected net sales**:
 A branch's baseline for the monitored week: the median of each weekday's net sales over the previous eight weeks, summed across the week.
 _Avoid_: Forecast, prediction
@@ -84,7 +96,7 @@ The minimum share of expected net sales a deviation must reach before it is inve
 The median of recent rolling-origin errors, showing whether the baseline runs consistently high or low. It is reported and warned about, never used to adjust expected net sales.
 
 **No reliable baseline**:
-The outcome for a branch whose history is too short or too incomplete to compare against.
+The outcome for a covered monitored week when history is too short or past errors are unusable for comparison.
 
 ### Investigation and evidence
 
@@ -150,9 +162,18 @@ A catalog action whose evidence conditions are met by a given investigation, det
 The MVP investigation design in which deterministic steps compute the evidence package and the language model only narrates it.
 
 **Agent experiment**:
-A separately evaluated comparison of an agentic workflow with controlled tools against the fixed pipeline, on the same scenarios and ground truth.
+A separately evaluated comparison of an agentic workflow with controlled tools against the fixed pipeline, on the same cases.
 
 ### Evaluation
+
+**Backtest**:
+Replaying historical weeks of real data as of each run time. It shows behavior, not whether an explanation is true.
+
+**Held-out period**:
+A later time span of a public dataset, set aside before tuning and used once for the independent evaluation.
+
+**Synthetic fixture**:
+A small synthetic dataset built to test one behavior or scenario.
 
 **Synthetic world**:
 A labeled-synthetic dataset generated under one set of assumptions about demand, noise, trends, and operational behavior.
@@ -161,10 +182,10 @@ A labeled-synthetic dataset generated under one set of assumptions about demand,
 The synthetic world used for building, debugging, and tuning.
 
 **Held-out world**:
-A synthetic world with meaningfully different assumptions, frozen before tuning begins and reserved for a single final evaluation.
+A synthetic world with meaningfully different assumptions, frozen before tuning begins and reserved for a single final evaluation. Under ADR-0007 the independent evaluation uses a held-out period; whether such a world is also built is open.
 
 **Consumed**:
-The state of a held-out world once its results have been inspected and used to change a system version. It is then development evidence for that version, not independent evidence.
+The state of a held-out period or world once its results have been inspected and used to change a system version. It is then development evidence for that version, not independent evidence.
 
 **Scenario**:
 An injected situation in a synthetic world, such as a stockout following a late delivery, recorded in ground truth.

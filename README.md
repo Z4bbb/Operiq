@@ -2,103 +2,99 @@
 
 *From operational signals to intelligent action.*
 
-## Overview
+Operiq is an AI-powered Business Operations Intelligence Platform. It aims to help operations teams notice when performance deviates meaningfully, investigate why using the available data, and act on findings they can trace to evidence. It says so when the evidence cannot explain a deviation.
 
-Operiq is a Business Operations Intelligence project for retail. The MVP explains why a branch's weekly net sales deviated from expected performance. It detects the deviation with deterministic statistics, investigates it through a fixed pipeline that gathers evidence, stores a structured evidence package, and produces a report in which a language model only narrates that package. When the evidence cannot explain a deviation, the report says so.
+The first question it addresses, for multi-branch retailers: **why did this branch's net sales deviate from expectation last week?**
 
-It is a portfolio and learning project. It runs on labeled synthetic data and is evaluated against a held-out synthetic world with a multi-dimensional scorecard.
+It is a **portfolio project first, with a genuine path toward a real product**. The target user and problem are working assumptions that have not been validated with any business. It is not production-ready.
 
-## Initial Use Case: Retail Operations
+> Build for a real operational problem. Demonstrate it with public data. Validate it with businesses before scaling it.
 
-The first focus is one weekly question for multi-branch retailers whose systems already record sales, returns, inventory movements, and supplier orders: *why did this branch's net sales deviate from expectation last week?*
+## Where it stands
 
-- A statistical baseline decides whether a deviation is worth investigating.
-- Two deterministic investigation paths gather evidence: inventory availability (with supplier delays as supporting evidence) and abnormal returns.
-- Lost-sales figures are estimates and are never forced to add up to the deviation. The report states what remains unexplained.
-- The language model has no data access. Every claim in its narration cites an evidence item, and a validator checks it. A template report is the fallback.
-- Recommendations come from a closed catalog of verification, investigation, and data-collection actions. They are not operational advice.
+A thin vertical slice works on **synthetic** data: it validates sales and returns, decides whether a week deviated, and writes an evidence package and a template report. It states *what* happened, not yet *why*. There is no LLM, agent, investigation, recommendation, or public dataset. Known correctness issues remain open.
 
-## Technology Scope
+| Milestone | Status |
+|---|---|
+| 1. Real-world Data Foundation | In progress |
+| 2. Business Investigation Engine | Planned |
+| 3. AI and Agentic Integration | Planned |
+| 4. Evaluation and Experimentation | Planned |
+| 5. Independent Evaluation | Planned |
 
-| Area | Technology | MVP |
+Details and open defects: [roadmap](docs/planning/roadmap.md).
+
+## Capabilities
+
+| Capability | Status |
+|---|---|
+| Contract validation with record-level rejection reasons | In progress |
+| Coverage-aware, as-of net sales and weekly deviation detection | Implemented (synthetic data) |
+| Traceable evidence package and template report | In progress |
+| Inventory and returns investigation, recommendations | Planned |
+| Grounded LLM narration and a controlled investigation agent | Planned |
+| API, web interface, scheduled notifications | Deferred |
+
+## Technology
+
+| Technology | Role | Status |
 |---|---|---|
-| Language and data processing | Python, Pandas | Yes |
-| Database | PostgreSQL | Yes |
-| LLM | DeepSeek API (narration only) | Yes |
-| Deployment | Docker | Yes |
-| Backend API | FastAPI | Deferred until a real consumer exists |
-| Machine learning | Scikit-learn | Deferred until a model beats the statistical baseline |
-| Agent orchestration | LangGraph | Deferred to a separately evaluated agent experiment |
-| Frontend | React, TypeScript | Deferred until the analytics are validated |
-| Automation | n8n | Deferred |
+| Python | Backend and data processing | Implemented |
+| PostgreSQL, Docker | Storage, reproducible environment | In progress (never run) |
+| Pandas | Data transformation | Planned |
+| DeepSeek, LangGraph | Grounded narration, agent investigation | Planned |
+| Scikit-learn, FastAPI, React and TypeScript, n8n | ML experiments, API, frontend, automation | Deferred |
 
-None of these are installed or implemented yet. The MVP is a weekly batch pipeline with a command-line interface, not a continuously monitoring service.
+Reasons for each: [technology stack](docs/architecture/technology-stack.md).
 
-## Objectives
+## Running it
 
-- Detect weekly net sales deviations using deterministic analytics.
-- Investigate them with a deterministic evidence pipeline, and let the LLM only narrate the stored evidence.
-- Keep findings grounded in evidence, separating confirmed findings, possible explanations, and unsupported hypotheses.
-- Evaluate honestly on a held-out synthetic world, reporting failures as well as successes.
-- Treat an agentic investigation workflow as a separate experiment that must beat the fixed pipeline before it is adopted.
-- Build a maintainable, modular, and well-tested system.
+Requires Python 3.10 or later. The core uses only the standard library, except that Windows installs of CPython need the `tzdata` package for time zones (`python -m pip install tzdata`; declared in `pyproject.toml`).
 
-## Documentation
+From the repository root, in PowerShell:
 
-- `GLOSSARY.md`: the project's domain terms.
-- `docs/adr/`: architecture decision records.
-- `docs/product/discovery-summary.md`: what is decided, assumed, and deferred, and the specification order.
-- `.scratch/data-contract-and-schema/spec.md`: the data contract and schema specification.
-
-## Project Structure
-
-```text
-backend/operiq/      Pipeline: generator, conformance, netsales, detector, evidence, report, cli
-backend/operiq/db/   PostgreSQL schema and loader (written, not yet run; see Milestone 1)
-frontend/            Report viewer (deferred)
-data/                raw/, processed/, synthetic/ datasets (generated files are git-ignored)
-docs/                product/, architecture/, adr/, learning/, agents/
-tests/               Automated tests (unittest-compatible; also run by pytest)
-scripts/             Utility scripts
-docker-compose.yml   Local PostgreSQL (not yet started)
-```
-
-## Status
-
-**Milestone 1 implemented** (a thin end-to-end slice); Milestones 2 to 5 are not started.
-
-### Milestone 1: what exists
-
-`generate` builds a reproducible, labeled-synthetic dataset (two branches, 20 weeks, one injected net-sales shortfall in the last week of one branch; the other branch is a control) in nightly batches that each declare coverage through the previous day. `run` validates it against the sales-and-returns subset of the data contract, computes daily and weekly net sales, applies the ADR-0004 detector, and writes an evidence package (JSON, every figure traceable to source record IDs) and a deterministic template report. Ground truth is written to a separate directory and is never read by the pipeline. There is no LLM, no inventory or returns investigation, and no recommendation yet, so the report states *what* happened, not *why*.
-
-### Coverage and as-of time
-
-Each ingestion batch may declare, per branch, the business dates for which sales and returns are complete (Q-S9). `--as-of` selects the batches ingested by that instant, and only their declarations count. The report keeps three outcomes apart:
-
-| Layer | Outcome when it fails | Meaning |
-|---|---|---|
-| Data readiness | `monitored_week_incomplete` | The week is not fully inside declared coverage. Nothing is computed; activity is unknown, not zero. |
-| Statistical eligibility | `no_reliable_baseline` | The week is covered but there is too little complete history, or the past-error spread is unusable. |
-| Finding | `within_expectation`, `downward_deviation`, `upward_deviation` | The week was assessed. |
-
-Coverage may only grow. A batch that would shrink it is rejected as a whole, and its records and declarations stay listed in the conformance result. Which as-of instant a scheduled run should use is still undecided, so `--as-of` is always explicit.
-
-```text
-# from the repository root (Python 3.10+, standard library only for the core)
-set PYTHONPATH=backend                      (PowerShell: $env:PYTHONPATH="backend")
+```powershell
+$env:PYTHONPATH="backend"
 python -m operiq generate --out data/synthetic/dev --truth-out data/synthetic/dev-truth
 python -m operiq run --dataset data/synthetic/dev --branch B01 --as-of 2026-05-25T06:00:00Z --out data/processed/dev
 python -m unittest discover -s tests -t tests
 ```
 
-### Milestone 1: provisional choices and limits
+In bash, replace the first line with `export PYTHONPATH=backend`.
 
-These are not product decisions; each is the narrowest choice that unblocked implementation and is open to revision.
+`generate` builds a labeled synthetic dataset: two branches, 20 weeks, nightly batches, and one injected shortfall in the last week of branch B01. `run` writes `<branch>_<week>.evidence.json` and `.report.md`; the command above should report `downward_deviation`. Two tests need PostgreSQL and are skipped unless `OPERIQ_TEST_DATABASE_URL` is set.
 
-- Detector parameters are untuned placeholders: score multiple 3, materiality 5%, and the number of rolling-origin errors used (8). The ADR requires "at least 8"; using exactly 8 is a provisional choice. A spread of exactly zero is treated as "no reliable baseline".
-- A record missing a required field is rejected (`missing required field`); an event outside declared coverage is accepted and flagged. Both are unresolved in the spec.
-- Differing coverage declarations for one branch within a single batch are all rejected. The spec does not say how to order them.
-- A coverage declaration is taken as the source's assertion. The contract does not say what to do when it covers dates after the batch's own ingestion time, or when records inside covered dates arrive late or were rejected: those days can be understated. Rejected batches are named in the report for that reason. The synthetic source itself declares a day complete the next night, although a few of its sales arrive later.
-- A batch appended after a later-ingested one is rejected as out of sequence even for an earlier as-of run, so it appears in that run's rejections but none of its data is used.
-- Not implemented: corrections (`replace`/`void`, rejected as unsupported), inventory movements, purchase orders, operating schedules, and the contract's other groups. Currency is one declared synthetic currency (`XTS`).
-- The core uses only the standard library; Pandas is not used yet (the calculations are small, and installing it needs approval). The PostgreSQL schema and loader exist but have not been run against a database, because PostgreSQL is not installed here; their live tests are skipped unless `OPERIQ_TEST_DATABASE_URL` is set.
+### How a run treats time and missing data
+
+`--as-of` selects the batches ingested by that instant, and only their coverage declarations count. An uncovered week is `monitored_week_incomplete`; a covered week with too little history is `no_reliable_baseline`; otherwise the week is `within_expectation`, `downward_deviation`, or `upward_deviation`.
+
+### Provisional choices
+
+Not product decisions; each is open to revision.
+
+- Score multiple 3, materiality 5% (also used as the bias warning level), and exactly 8 past errors are untuned. A zero spread or non-positive expectation gives no reliable baseline.
+- A record missing a required field is rejected; an event outside coverage is accepted and flagged.
+- Differing coverage declarations for one branch in one batch are all rejected.
+- A batch appended after a later-ingested one is out of sequence even for an earlier as-of run.
+- The synthetic source declares a day complete the next night, although a few sales arrive later.
+
+## Documentation
+
+| Topic | Documents |
+|---|---|
+| Product | [Overview](docs/product/project-overview.md), [problem](docs/product/problem-statement.md), [goals](docs/product/goals-and-objectives.md), [requirements](docs/product/product-requirements.md), [scope and limitations](docs/product/scope-and-limitations.md) |
+| Data | [Strategy](docs/data/data-strategy.md), [catalog](docs/data/dataset-catalog.md), [contract](docs/data/data-contract.md), [quality and provenance](docs/data/data-quality-and-provenance.md) |
+| Architecture | [System](docs/architecture/system-architecture.md), [AI and agents](docs/architecture/ai-agent-architecture.md), [technology](docs/architecture/technology-stack.md), [security and reliability](docs/architecture/security-and-reliability.md) |
+| Planning | [Roadmap](docs/planning/roadmap.md), [evaluation plan](docs/planning/evaluation-plan.md), [future enhancements](docs/planning/future-enhancements.md) |
+| Decisions and terms | [ADRs](docs/adr/), [glossary](GLOSSARY.md), [discovery record](docs/product/discovery-summary.md) |
+
+## Layout
+
+```text
+backend/operiq/      Pipeline modules and command line
+backend/operiq/db/   PostgreSQL schema and loader (never run)
+tests/               unittest suite
+docs/                product, data, architecture, planning, adr, agents
+data/                Local datasets (git-ignored, not in a fresh clone)
+docker-compose.yml   Local PostgreSQL (never started)
+```

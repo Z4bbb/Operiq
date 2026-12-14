@@ -1,5 +1,7 @@
 # Evaluation uses a frozen held-out world that is run once and then consumed
 
+> **Amended by [ADR-0007](0007-real-world-data-first-and-agent-experiment-in-milestone-3.md):** the independent evaluation uses a time-based held-out period of a public dataset. The freeze, run-once, and reporting rules below still apply.
+
 Operiq is evaluated against two synthetic worlds built on meaningfully different assumptions, not merely different seeds. The held-out world and its ground truth are generated and frozen after the data contract, schema, and generator structure stabilize and before any tuning, stored outside the working tree, with hashes recorded. Thresholds and criteria are frozen, the held-out evaluation runs once, and results are reported honestly, failures included. We chose this because the generator and the system share one author, so evaluating on data built from the same assumptions would measure recovery of our own generator, not generalization.
 
 ## Consequences

@@ -1,5 +1,7 @@
 # Product discovery summary
 
+> **Historical record.** Parts were later changed by [ADR-0007](../adr/0007-real-world-data-first-and-agent-experiment-in-milestone-3.md): public data is now primary, the milestones were redefined, and the agent experiment is scheduled. Current direction: [project overview](project-overview.md) and [roadmap](../planning/roadmap.md).
+
 Output of the product discovery session. It keeps three statuses apart: **Decided** (accepted by the developer), **Assumed** (believed but unvalidated), and **Deferred** (intentionally left for the spec or later). Terms are defined in `GLOSSARY.md`; consequential decisions and their rationale are in `docs/adr/`. This is not a specification.
 
 ## Decided

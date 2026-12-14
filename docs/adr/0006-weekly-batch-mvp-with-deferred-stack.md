@@ -1,5 +1,7 @@
 # The MVP is a weekly batch pipeline with a CLI; most of the planned stack is deferred
 
+> **Amended by [ADR-0007](0007-real-world-data-first-and-agent-experiment-in-milestone-3.md):** public datasets are ingested, and the LangGraph experiment is scheduled. The other deferrals still apply.
+
 The MVP is a scheduled weekly batch pipeline built as reusable Python modules with a command-line interface, not a continuously monitoring service. It uses Python and Pandas, PostgreSQL, the DeepSeek API, and Docker. FastAPI, scikit-learn, LangGraph, React and TypeScript, and n8n are deferred until each has a concrete reason to exist. PostgreSQL is chosen for relational modeling, constraints, and referential integrity, not for performance.
 
 ## Deferred, and what would justify it
