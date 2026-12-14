@@ -7,10 +7,11 @@ connection is committed on success and rolled back on error.
 
 Only ACCEPTED data is stored as records; rejections go to ``rejected_record``.
 Reading back reproduces the accepted records and rejections, so the analytics
-are meant to give identical numbers from a file or from the database. Known
-gap: informational items (e.g. ignored duplicate resends) are not stored, so
-the conformance summary of a database-sourced run omits them, and batch-level
-rejections cannot be filtered by as-of time.
+are meant to give identical numbers from a file or from the database. Coverage
+is derived on read from the declarations ingested by the as-of time. Persist a
+result computed with ``as_of=None``. Known gap: informational items (e.g.
+ignored duplicate resends) are not stored, so the conformance summary of a
+database-sourced run omits them.
 """
 
 from __future__ import annotations
@@ -18,7 +19,8 @@ from __future__ import annotations
 from datetime import timezone
 from pathlib import Path
 
-from ..conformance import AcceptedRecord, ConformanceResult, Line, Rejection
+from ..conformance import (FLAG_OUTSIDE_COVERAGE, AcceptedRecord, ConformanceResult,
+                           CoverageDeclaration, Line, Rejection, apply_coverage)
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
@@ -42,12 +44,13 @@ def persist_conformed(conn, result: ConformanceResult, input_sha256: str) -> Non
         for branch_id, zone_name in sorted(result.branches.items()):
             conn.execute("INSERT INTO branch VALUES (%s, %s, %s)",
                          (result.dataset_id, branch_id, zone_name))
-            start, through = result.coverage[branch_id]
-            conn.execute("INSERT INTO coverage_declaration VALUES (%s, %s, 'sales_and_returns', %s, %s)",
-                         (result.dataset_id, branch_id, start, through))
         for number, (batch_id, ingested_at) in enumerate(result.included_batches, start=1):
             conn.execute("INSERT INTO ingestion_batch VALUES (%s, %s, %s, %s)",
                          (result.dataset_id, batch_id, number, ingested_at))
+        for d in result.coverage_declarations:
+            conn.execute("INSERT INTO coverage_declaration VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                         (result.dataset_id, d.batch_id, d.position, d.branch_id, d.data_group,
+                          d.start_date, d.complete_through))
         # Sales first: returns reference them.
         for rec in (r for r in result.accepted if r.record_type == "sale"):
             conn.execute(
@@ -69,12 +72,16 @@ def persist_conformed(conn, result: ConformanceResult, input_sha256: str) -> Non
                              (result.dataset_id, line.line_id, rec.record_id, position,
                               line.product_id, line.quantity))
         for rej in result.rejections:
-            conn.execute("INSERT INTO rejected_record (dataset_id, batch_id, record_id, reason, detail) "
-                         "VALUES (%s, %s, %s, %s, %s)",
-                         (result.dataset_id, rej.batch_id, rej.record_id, rej.reason, rej.detail))
-        for batch_id, reason in result.batch_rejections:
-            conn.execute("INSERT INTO rejected_record (dataset_id, batch_id, record_id, reason, detail) "
-                         "VALUES (%s, %s, NULL, %s, '')", (result.dataset_id, batch_id, reason))
+            conn.execute("INSERT INTO rejected_record (dataset_id, batch_id, record_id, reason, "
+                         "detail, position, kind, ingested_at) "
+                         "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                         (result.dataset_id, rej.batch_id, rej.record_id, rej.reason, rej.detail,
+                          rej.position, rej.kind, rej.ingested_at))
+        for (batch_id, reason), ingested_at in zip(result.batch_rejections,
+                                                   result.batch_rejection_times):
+            conn.execute("INSERT INTO rejected_batch (dataset_id, batch_id, reason, ingested_at) "
+                         "VALUES (%s, %s, %s, %s)",
+                         (result.dataset_id, batch_id, reason, ingested_at))
 
 
 def read_conformed(conn, dataset_id: str, as_of=None) -> ConformanceResult:
@@ -89,10 +96,6 @@ def read_conformed(conn, dataset_id: str, as_of=None) -> ConformanceResult:
             "SELECT branch_id, timezone FROM branch WHERE dataset_id = %s ORDER BY branch_id",
             (dataset_id,)).fetchall():
         result.branches[branch_id] = zone_name
-    for branch_id, start, through in conn.execute(
-            "SELECT branch_id, start_date, complete_through FROM coverage_declaration "
-            "WHERE dataset_id = %s", (dataset_id,)).fetchall():
-        result.coverage[branch_id] = (start, through)
     for batch_id, ingested_at in conn.execute(
             "SELECT batch_id, ingested_at FROM ingestion_batch WHERE dataset_id = %s "
             "AND (%s::timestamptz IS NULL OR ingested_at <= %s::timestamptz) ORDER BY sequence_no",
@@ -101,6 +104,16 @@ def read_conformed(conn, dataset_id: str, as_of=None) -> ConformanceResult:
     result.batches_included = len(result.included_batches)
     included = {b for b, _ in result.included_batches}
     ingested = dict(result.included_batches)
+
+    for batch_id, position, branch_id, group, start, through in conn.execute(
+            "SELECT batch_id, position, branch_id, data_group, start_date, complete_through "
+            "FROM coverage_declaration WHERE dataset_id = %s", (dataset_id,)).fetchall():
+        if batch_id in included:
+            result.coverage_declarations.append(CoverageDeclaration(
+                branch_id, group, start, through, batch_id, position,
+                ingested[batch_id].astimezone(timezone.utc)))
+    sequence = list(ingested)
+    result.coverage_declarations.sort(key=lambda d: (sequence.index(d.batch_id), d.branch_id))
 
     lines: dict = {}
     for table in ("sales_line", "return_line"):
@@ -123,17 +136,26 @@ def read_conformed(conn, dataset_id: str, as_of=None) -> ConformanceResult:
             result.accepted.append(AcceptedRecord(
                 record_id, record_type, branch_id, event_at.astimezone(timezone.utc),
                 recorded_at.astimezone(timezone.utc), business_date, batch_id, ingested[batch_id],
-                tuple(lines[record_id]), refund, original, unlinked, tuple(flags)))
-    for batch_id, record_id, reason, detail in conn.execute(
-            "SELECT batch_id, record_id, reason, detail FROM rejected_record "
-            "WHERE dataset_id = %s ORDER BY rejection_id", (dataset_id,)).fetchall():
-        if record_id is None:
-            result.batch_rejections.append((batch_id, reason))
-        elif batch_id in included:
-            result.rejections.append(Rejection(record_id, batch_id, reason, detail))
+                tuple(lines[record_id]), refund, original, unlinked,
+                # the coverage flag depends on the as-of time and is derived again below
+                tuple(f for f in flags if f != FLAG_OUTSIDE_COVERAGE)))
+    in_view = ("AND (%s::timestamptz IS NULL OR ingested_at IS NULL "
+               "OR ingested_at <= %s::timestamptz) ORDER BY rejection_id")
+    for batch_id, reason, ingested_at in conn.execute(
+            f"SELECT batch_id, reason, ingested_at FROM rejected_batch WHERE dataset_id = %s {in_view}",
+            (dataset_id, as_of, as_of)).fetchall():
+        result.batch_rejections.append((batch_id, reason))
+        result.batch_rejection_times.append(ingested_at)
+    for batch_id, record_id, reason, detail, position, kind, ingested_at in conn.execute(
+            "SELECT batch_id, record_id, reason, detail, position, kind, ingested_at "
+            f"FROM rejected_record WHERE dataset_id = %s {in_view}",
+            (dataset_id, as_of, as_of)).fetchall():
+        result.rejections.append(Rejection(record_id, batch_id, reason, detail, position, kind,
+                                           ingested_at))
     result.batches_after_as_of = conn.execute(
         "SELECT count(*) FROM ingestion_batch WHERE dataset_id = %s AND %s::timestamptz IS NOT NULL "
         "AND ingested_at > %s::timestamptz", (dataset_id, as_of, as_of)).fetchone()[0]
+    apply_coverage(result)
     last = result.included_batches[-1][0] if result.included_batches else "empty"
     result.snapshot_id = f"{dataset_id}@{last}"
     return result

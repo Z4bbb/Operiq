@@ -73,6 +73,13 @@ def week_end(start: date) -> date:
     return start + timedelta(days=6)
 
 
+def complete_weeks(start: date, through: date) -> tuple[date, int]:
+    """``(first_monday, count)`` of Monday-to-Sunday weeks lying entirely inside
+    ``[start, through]`` (Q-S9)."""
+    first_monday = start + timedelta(days=(-start.weekday()) % 7)
+    return first_monday, max(0, ((through - first_monday).days + 1) // 7)
+
+
 def local_midnight_utc(day: date, zone_name: str) -> datetime:
     """The instant at which ``day`` begins in the given zone, in UTC."""
     return datetime.combine(day, time(0, 0), tzinfo=zone(zone_name)).astimezone(timezone.utc)

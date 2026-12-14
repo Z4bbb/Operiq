@@ -26,17 +26,6 @@ CREATE TABLE IF NOT EXISTS branch (
     PRIMARY KEY (dataset_id, branch_id)
 );
 
-CREATE TABLE IF NOT EXISTS coverage_declaration (
-    dataset_id        TEXT NOT NULL,
-    branch_id         TEXT NOT NULL,
-    data_group        TEXT NOT NULL CHECK (data_group = 'sales_and_returns'),
-    start_date        DATE NOT NULL,
-    complete_through  DATE NOT NULL,
-    PRIMARY KEY (dataset_id, branch_id, data_group),
-    FOREIGN KEY (dataset_id, branch_id) REFERENCES branch,
-    CHECK (complete_through >= start_date)
-);
-
 -- Only batches that passed the sequence rule are stored; sequence_no is the order in the dataset.
 CREATE TABLE IF NOT EXISTS ingestion_batch (
     dataset_id   TEXT NOT NULL REFERENCES dataset,
@@ -45,6 +34,22 @@ CREATE TABLE IF NOT EXISTS ingestion_batch (
     ingested_at  TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (dataset_id, batch_id),
     UNIQUE (dataset_id, sequence_no)
+);
+
+-- Accepted declarations only. Effective coverage is derived per as-of time from
+-- the batches ingested by then (Q-S9), so it is never stored as a single range.
+CREATE TABLE IF NOT EXISTS coverage_declaration (
+    dataset_id        TEXT NOT NULL,
+    batch_id          TEXT NOT NULL,
+    position          INTEGER NOT NULL,
+    branch_id         TEXT NOT NULL,
+    data_group        TEXT NOT NULL CHECK (data_group = 'sales_and_returns'),
+    start_date        DATE NOT NULL,
+    complete_through  DATE NOT NULL,
+    PRIMARY KEY (dataset_id, batch_id, branch_id, data_group),
+    FOREIGN KEY (dataset_id, branch_id) REFERENCES branch,
+    FOREIGN KEY (dataset_id, batch_id) REFERENCES ingestion_batch,
+    CHECK (complete_through >= start_date)
 );
 
 CREATE TABLE IF NOT EXISTS sales_transaction (
@@ -106,12 +111,24 @@ CREATE TABLE IF NOT EXISTS return_line (
     FOREIGN KEY (dataset_id, record_id) REFERENCES return_transaction
 );
 
--- Every rejection stays on record and traceable (Q-S4). record_id is NULL for batch-level rejections.
+-- Every rejection stays on record and traceable (Q-S4, Q-S9).
+CREATE TABLE IF NOT EXISTS rejected_batch (
+    rejection_id  BIGSERIAL PRIMARY KEY,
+    dataset_id    TEXT NOT NULL REFERENCES dataset,
+    batch_id      TEXT NOT NULL,
+    reason        TEXT NOT NULL,
+    ingested_at   TIMESTAMPTZ                              -- NULL if unusable
+);
+
+-- Rejected records and coverage declarations. record_id is NULL when there is none.
 CREATE TABLE IF NOT EXISTS rejected_record (
     rejection_id  BIGSERIAL PRIMARY KEY,
     dataset_id    TEXT NOT NULL REFERENCES dataset,
     batch_id      TEXT NOT NULL,
     record_id     TEXT,
     reason        TEXT NOT NULL,
-    detail        TEXT NOT NULL DEFAULT ''
+    detail        TEXT NOT NULL DEFAULT '',
+    position      INTEGER,
+    kind          TEXT NOT NULL CHECK (kind IN ('record', 'coverage')),
+    ingested_at   TIMESTAMPTZ
 );

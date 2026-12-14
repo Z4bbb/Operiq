@@ -2,8 +2,8 @@
 
 Layout::
 
-    <dir>/header.json            dataset header, branches, coverage, batch_order
-    <dir>/batches/<batch_id>.json  one ingestion batch each
+    <dir>/header.json            dataset header, branches, batch_order
+    <dir>/batches/<batch_id>.json  one ingestion batch each (records, coverage)
 
 ``batch_order`` in the header is the ordered sequence of batches (Q-S3); file
 names carry no ordering meaning. Output is deterministic (sorted keys, fixed

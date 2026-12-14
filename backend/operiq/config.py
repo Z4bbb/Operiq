@@ -13,7 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal
 
-CONTRACT_VERSION = "0.1.0-m1"
+# 0.2.0: coverage declarations moved from the dataset header into batches (Q-S9).
+CONTRACT_VERSION = "0.2.0-m1"
 
 # The only data group implemented in Milestone 1.
 SALES_AND_RETURNS = "sales_and_returns"

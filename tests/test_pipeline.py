@@ -94,7 +94,9 @@ class EndToEnd(unittest.TestCase):
 
     def test_package_records_provenance_without_wall_clock_time(self):
         ev = evidence.evidence_by_id(self.affected.package)["EV-DATASET"]
-        self.assertEqual(ev["input_sha256"], dataset_io.dataset_sha256(self.raw))
+        view = pipeline.as_of_view(self.raw, self.affected.conformance)
+        self.assertLess(len(view["batches"]), len(self.raw["batches"]))
+        self.assertEqual(ev["input_sha256"], dataset_io.dataset_sha256(view))
         self.assertTrue(ev["synthetic"])
         self.assertEqual(ev["snapshot_id"], self.affected.conformance.snapshot_id)
         self.assertEqual(ev["as_of"], CFG.default_as_of)

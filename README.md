@@ -69,7 +69,19 @@ docker-compose.yml   Local PostgreSQL (not yet started)
 
 ### Milestone 1: what exists
 
-`generate` builds a reproducible, labeled-synthetic dataset (two branches, 20 weeks, one injected net-sales shortfall in the last week of one branch; the other branch is a control). `run` validates it against the sales-and-returns subset of the data contract, computes daily and weekly net sales, applies the ADR-0004 detector, and writes an evidence package (JSON, every figure traceable to source record IDs) and a deterministic template report. Ground truth is written to a separate directory and is never read by the pipeline. There is no LLM, no inventory or returns investigation, and no recommendation yet, so the report states *what* happened, not *why*.
+`generate` builds a reproducible, labeled-synthetic dataset (two branches, 20 weeks, one injected net-sales shortfall in the last week of one branch; the other branch is a control) in nightly batches that each declare coverage through the previous day. `run` validates it against the sales-and-returns subset of the data contract, computes daily and weekly net sales, applies the ADR-0004 detector, and writes an evidence package (JSON, every figure traceable to source record IDs) and a deterministic template report. Ground truth is written to a separate directory and is never read by the pipeline. There is no LLM, no inventory or returns investigation, and no recommendation yet, so the report states *what* happened, not *why*.
+
+### Coverage and as-of time
+
+Each ingestion batch may declare, per branch, the business dates for which sales and returns are complete (Q-S9). `--as-of` selects the batches ingested by that instant, and only their declarations count. The report keeps three outcomes apart:
+
+| Layer | Outcome when it fails | Meaning |
+|---|---|---|
+| Data readiness | `monitored_week_incomplete` | The week is not fully inside declared coverage. Nothing is computed; activity is unknown, not zero. |
+| Statistical eligibility | `no_reliable_baseline` | The week is covered but there is too little complete history, or the past-error spread is unusable. |
+| Finding | `within_expectation`, `downward_deviation`, `upward_deviation` | The week was assessed. |
+
+Coverage may only grow. A batch that would shrink it is rejected as a whole, and its records and declarations stay listed in the conformance result. Which as-of instant a scheduled run should use is still undecided, so `--as-of` is always explicit.
 
 ```text
 # from the repository root (Python 3.10+, standard library only for the core)
@@ -85,5 +97,8 @@ These are not product decisions; each is the narrowest choice that unblocked imp
 
 - Detector parameters are untuned placeholders: score multiple 3, materiality 5%, and the number of rolling-origin errors used (8). The ADR requires "at least 8"; using exactly 8 is a provisional choice. A spread of exactly zero is treated as "no reliable baseline".
 - A record missing a required field is rejected (`missing required field`); an event outside declared coverage is accepted and flagged. Both are unresolved in the spec.
+- Differing coverage declarations for one branch within a single batch are all rejected. The spec does not say how to order them.
+- A coverage declaration is taken as the source's assertion. The contract does not say what to do when it covers dates after the batch's own ingestion time, or when records inside covered dates arrive late or were rejected: those days can be understated. Rejected batches are named in the report for that reason. The synthetic source itself declares a day complete the next night, although a few of its sales arrive later.
+- A batch appended after a later-ingested one is rejected as out of sequence even for an earlier as-of run, so it appears in that run's rejections but none of its data is used.
 - Not implemented: corrections (`replace`/`void`, rejected as unsupported), inventory movements, purchase orders, operating schedules, and the contract's other groups. Currency is one declared synthetic currency (`XTS`).
 - The core uses only the standard library; Pandas is not used yet (the calculations are small, and installing it needs approval). The PostgreSQL schema and loader exist but have not been run against a database, because PostgreSQL is not installed here; their live tests are skipped unless `OPERIQ_TEST_DATABASE_URL` is set.

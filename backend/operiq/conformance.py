@@ -5,9 +5,16 @@ subset implemented in Milestone 1. It is pure and deterministic: the same raw
 dataset, contract version and as-of instant always give the same result.
 
 Outcomes (Q-S11): a record is *rejected* (with a reason, never silently
-dropped), *accepted*, or *accepted and flagged*. Rejections are per record;
-the only batch-level rejection is ``batch out of sequence`` (Q-S12 rule 12,
-Option B). Every accepted record carries provenance (batch, ``ingested_at``).
+dropped), *accepted*, or *accepted and flagged*. Rejections are per record,
+except that a whole batch is rejected when it is out of sequence (Q-S12 rule 12),
+when it tries to shrink coverage (Q-S9), or when its identifier or ingestion time
+is unusable. Every record and coverage declaration of a rejected batch stays in
+the result. Every accepted record carries provenance (batch, ``ingested_at``).
+
+Coverage (Q-S9) is declared inside ingestion batches and only the batches
+ingested by the as-of instant contribute to it. It is one contiguous range per
+branch and data group that may only grow. A branch with no declaration has
+unknown activity on every date; nothing is filled in.
 
 NOT implemented in Milestone 1 (spec items deferred, reported as such):
 corrections (``replace``/``void``), inventory movements, purchase orders,
@@ -17,14 +24,17 @@ operating schedules. A record of any unsupported type is rejected as
 PROVISIONAL (unresolved in the spec, narrowest choice made here):
 - a record missing a required field is rejected as ``missing required field``;
 - an event outside declared coverage is accepted and flagged
-  ``outside declared coverage``.
+  ``outside declared coverage``;
+- differing declarations for one branch and group within a single batch are all
+  rejected (no order exists to choose between them, and merging them could claim
+  dates that neither declared).
 """
 
 from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -54,6 +64,9 @@ class Reason:
     AMBIGUOUS_RETURN_LINK = "ambiguous return link"
     MISSING_RETURN_LINK = "missing return link declaration"
     INVALID_UNLINKED = "invalid unlinked declaration"
+    INVALID_COVERAGE = "invalid coverage declaration"
+    COVERAGE_CONFLICT = "conflicting coverage declarations"
+    COVERAGE_SHRINK = "coverage shrink"
 
 
 FLAG_OUTSIDE_COVERAGE = "outside declared coverage"
@@ -97,6 +110,21 @@ class Rejection:
     batch_id: str
     reason: str
     detail: str = ""
+    position: int | None = None  # index within the batch's records or coverage list
+    kind: str = "record"  # "record" | "coverage"
+    ingested_at: datetime | None = None  # None only if the batch time is unusable
+
+
+@dataclass(frozen=True)
+class CoverageDeclaration:
+    """An accepted declaration, with the batch that carried it."""
+    branch_id: str
+    data_group: str
+    start_date: date
+    complete_through: date
+    batch_id: str
+    position: int
+    ingested_at: datetime
 
 
 @dataclass
@@ -108,10 +136,15 @@ class ConformanceResult:
     snapshot_id: str | None = None
     dataset_errors: list = field(default_factory=list)
     branches: dict = field(default_factory=dict)  # branch_id -> zone name
+    # Effective as of ``as_of``. A branch with no declaration is absent.
     coverage: dict = field(default_factory=dict)  # branch_id -> (start, complete_through)
+    complete_weeks: dict = field(default_factory=dict)  # branch_id -> consecutive complete weeks
+    coverage_declarations: list = field(default_factory=list)  # accepted CoverageDeclaration
     accepted: list = field(default_factory=list)
     rejections: list = field(default_factory=list)
     batch_rejections: list = field(default_factory=list)  # (batch_id, reason)
+    batch_rejection_times: list = field(default_factory=list)  # parallel to batch_rejections
+    view_positions: list = field(default_factory=list)  # indexes of the batches in the as-of view
     informational: list = field(default_factory=list)  # (kind, record_id, batch_id, detail)
     included_batches: list = field(default_factory=list)  # (batch_id, ingested_at), in sequence
     batches_included: int = 0
@@ -139,7 +172,8 @@ class ConformanceResult:
             "batches_after_as_of": self.batches_after_as_of,
             "batches_rejected": sorted(f"{b}: {r}" for b, r in self.batch_rejections),
             "records_accepted": len(self.accepted),
-            "records_rejected": len(self.rejections),
+            "records_rejected": sum(r.kind == "record" for r in self.rejections),
+            "coverage_declarations_rejected": sum(r.kind == "coverage" for r in self.rejections),
             "rejections_by_reason": dict(sorted(reasons.items())),
             "flags": dict(sorted(flags.items())),
             "informational": dict(sorted(info.items())),
@@ -211,31 +245,84 @@ def _validate_header(raw: dict, result: ConformanceResult) -> None:
     if not result.branches:
         errors.append("dataset declares no valid branch")
 
-    for entry in raw.get("coverage") or []:
-        if not isinstance(entry, dict):
-            errors.append("a coverage declaration is not an object")
-            continue
-        branch_id, group = entry.get("branch_id"), entry.get("data_group")
-        if branch_id not in result.branches:
-            errors.append(f"coverage declared for unknown branch {branch_id!r}")
-        elif group != config.SALES_AND_RETURNS:
-            errors.append(f"unsupported coverage data group {group!r} for branch {branch_id!r}")
-        elif branch_id in result.coverage:
-            errors.append(f"more than one coverage declaration for branch {branch_id!r}")
+    if "coverage" in raw:
+        errors.append("coverage must be declared in ingestion batches, not in the dataset header")
+
+
+def _parse_declaration(entry, result: ConformanceResult) -> tuple:
+    """``(branch_id, data_group, start, through)`` or raise ``_Reject``."""
+    if not isinstance(entry, dict):
+        raise _Reject(Reason.INVALID_COVERAGE, "not an object")
+    branch_id, group = entry.get("branch_id"), entry.get("data_group")
+    if not isinstance(branch_id, str) or branch_id not in result.branches:
+        raise _Reject(Reason.INVALID_COVERAGE, f"unknown branch {branch_id!r}")
+    if group != config.SALES_AND_RETURNS:
+        raise _Reject(Reason.INVALID_COVERAGE, f"unsupported data group {group!r}")
+    try:
+        start = timeutil.parse_date(entry.get("start_date"))
+        through = timeutil.parse_date(entry.get("complete_through"))
+    except timeutil.InvalidTimestamp as exc:
+        raise _Reject(Reason.INVALID_COVERAGE, str(exc)) from exc
+    if through < start:
+        raise _Reject(Reason.INVALID_COVERAGE, f"{branch_id}: ends before it starts")
+    return branch_id, group, start, through
+
+
+def _read_declarations(batch: dict, result: ConformanceResult) -> tuple[list, list]:
+    """``(valid, invalid)``: ``(position, parsed)`` and ``(position, _Reject)``."""
+    entries = batch.get("coverage") or []
+    if not isinstance(entries, list):
+        entries = [entries]
+    valid, invalid = [], []
+    for position, entry in enumerate(entries):
+        try:
+            valid.append((position, _parse_declaration(entry, result)))
+        except _Reject as exc:
+            invalid.append((position, exc))
+    return valid, invalid
+
+
+def _shrinks(valid: list, coverage: dict) -> str:
+    """Describe the first declaration that would shrink coverage, or ``""``."""
+    for _, (branch_id, _group, start, through) in valid:
+        current = coverage.get(branch_id)
+        if current and (start > current[0] or through < current[1]):
+            return (f"{branch_id}: {start}..{through} does not contain the declared "
+                    f"{current[0]}..{current[1]}")
+    return ""
+
+
+def _agreed(valid: list) -> tuple[dict, list]:
+    """Split a batch's declarations into ``{branch: (position, parsed)}`` and the
+    positions of branches that received differing declarations."""
+    by_branch: dict = {}
+    for position, parsed in valid:
+        by_branch.setdefault(parsed[0], []).append((position, parsed))
+    agreed, conflicting = {}, []
+    for branch_id, items in by_branch.items():
+        if len({parsed for _, parsed in items}) == 1:
+            agreed[branch_id] = items[0]
         else:
-            try:
-                start = timeutil.parse_date(entry.get("start_date"))
-                through = timeutil.parse_date(entry.get("complete_through"))
-            except timeutil.InvalidTimestamp as exc:
-                errors.append(f"coverage for {branch_id!r}: {exc}")
-                continue
-            if through < start:
-                errors.append(f"coverage for {branch_id!r} ends before it starts")
-            else:
-                result.coverage[branch_id] = (start, through)
-    for branch_id in result.branches:
-        if branch_id not in result.coverage:
-            errors.append(f"branch {branch_id!r} has no sales_and_returns coverage declaration")
+            conflicting.extend(position for position, _ in items)
+    return agreed, sorted(conflicting)
+
+
+def _reject_batch(result: ConformanceResult, batch, batch_id: str, ingested_at: datetime | None,
+                  reason: str, detail: str, rejected_in: dict) -> None:
+    """Reject a whole batch, keeping every submitted item visible."""
+    result.batch_rejections.append((batch_id, reason))
+    result.batch_rejection_times.append(ingested_at)
+    if not isinstance(batch, dict):
+        return
+    for kind, key in (("record", "records"), ("coverage", "coverage")):
+        items = batch.get(key) or []
+        for position, item in enumerate(items if isinstance(items, list) else [items]):
+            record_id = item.get("record_id") if kind == "record" and isinstance(item, dict) else None
+            record_id = record_id if isinstance(record_id, str) else None
+            result.rejections.append(Rejection(record_id, batch_id, reason, detail, position,
+                                               kind, ingested_at))
+            if record_id is not None:
+                rejected_in[record_id] = batch_id
 
 
 def _parse_record(raw: dict, result: ConformanceResult, batch_id: str,
@@ -281,10 +368,24 @@ def _parse_record(raw: dict, result: ConformanceResult, batch_id: str,
             raise _Reject(Reason.INVALID_UNLINKED, repr(unlinked))
 
     local_date = timeutil.business_date(event_at, result.branches[branch_id])
-    start, through = result.coverage[branch_id]
-    flags = () if start <= local_date <= through else (FLAG_OUTSIDE_COVERAGE,)
     return AcceptedRecord(record_id, record_type, branch_id, event_at, recorded_at, local_date,
-                          batch_id, ingested_at, tuple(lines), refund, original, unlinked, flags)
+                          batch_id, ingested_at, tuple(lines), refund, original, unlinked)
+
+
+def apply_coverage(result: ConformanceResult) -> None:
+    """Derive effective coverage, complete weeks and the coverage flag from the
+    accepted declarations. Accepted declarations only ever grow, so the widest
+    bounds are the latest ones."""
+    for d in result.coverage_declarations:
+        start, through = result.coverage.get(d.branch_id, (d.start_date, d.complete_through))
+        result.coverage[d.branch_id] = (min(start, d.start_date), max(through, d.complete_through))
+    for branch_id in result.branches:
+        bounds = result.coverage.get(branch_id)
+        result.complete_weeks[branch_id] = timeutil.complete_weeks(*bounds)[1] if bounds else 0
+    for index, rec in enumerate(result.accepted):
+        bounds = result.coverage.get(rec.branch_id)
+        if not bounds or not bounds[0] <= rec.business_date <= bounds[1]:
+            result.accepted[index] = replace(rec, flags=(*rec.flags, FLAG_OUTSIDE_COVERAGE))
 
 
 def validate_dataset(raw: dict, as_of: datetime | None = None) -> ConformanceResult:
@@ -306,39 +407,76 @@ def validate_dataset(raw: dict, as_of: datetime | None = None) -> ConformanceRes
     rejected_in: dict = {}  # record_id -> batch_id of its latest rejection
     seen_batches: set = set()
     running_max: datetime | None = None
+    declared: dict = {}  # coverage from every accepted batch so far, for the shrink rule
     last_batch = None
 
-    for batch in raw.get("batches") or []:
+    for index, batch in enumerate(raw.get("batches") or []):
         batch_id = batch.get("batch_id") if isinstance(batch, dict) else None
-        label = str(batch_id)
-        if not isinstance(batch_id, str) or not batch_id or batch_id in seen_batches:
-            result.batch_rejections.append((label, Reason.DUPLICATE_BATCH_ID))
+        try:
+            ingested_at = timeutil.parse_instant(batch.get("ingested_at")) \
+                if isinstance(batch, dict) else None
+        except (timeutil.InvalidTimestamp, timeutil.AmbiguousTimestamp):
+            ingested_at = None
+        usable_id = isinstance(batch_id, str) and bool(batch_id) and batch_id not in seen_batches
+
+        # A batch ingested after the as-of instant is not part of the view. It
+        # still counts for the sequence rule, so that a batch appended after it
+        # with an earlier time cannot change what an earlier run used.
+        if as_of is not None and ingested_at is not None and ingested_at > as_of:
+            result.batches_after_as_of += 1
+            if usable_id:
+                seen_batches.add(batch_id)
+                valid, _ = _read_declarations(batch, result)
+                if (running_max is None or ingested_at >= running_max) and not _shrinks(valid, declared):
+                    running_max = ingested_at
+                    for branch_id, (_, parsed) in _agreed(valid)[0].items():
+                        declared[branch_id] = parsed[2:]
+            continue
+
+        result.view_positions.append(index)
+        if not usable_id:
+            _reject_batch(result, batch, str(batch_id), ingested_at, Reason.DUPLICATE_BATCH_ID, "",
+                          rejected_in)
             continue
         seen_batches.add(batch_id)
-        try:
-            ingested_at = timeutil.parse_instant(batch.get("ingested_at"))
-        except (timeutil.InvalidTimestamp, timeutil.AmbiguousTimestamp):
-            result.batch_rejections.append((batch_id, Reason.INVALID_BATCH_TIMESTAMP))
-            continue
-        if as_of is not None and ingested_at > as_of:
-            result.batches_after_as_of += 1
+        if ingested_at is None:
+            _reject_batch(result, batch, batch_id, None, Reason.INVALID_BATCH_TIMESTAMP, "", rejected_in)
             continue
         if running_max is not None and ingested_at < running_max:
-            result.batch_rejections.append((batch_id, Reason.BATCH_OUT_OF_SEQUENCE))
+            _reject_batch(result, batch, batch_id, ingested_at, Reason.BATCH_OUT_OF_SEQUENCE, "",
+                          rejected_in)
+            continue
+        valid, invalid = _read_declarations(batch, result)
+        shrink = _shrinks(valid, declared)
+        if shrink:
+            _reject_batch(result, batch, batch_id, ingested_at, Reason.COVERAGE_SHRINK, shrink,
+                          rejected_in)
             continue
         running_max = ingested_at
         last_batch = batch_id
         result.batches_included += 1
         result.included_batches.append((batch_id, ingested_at))
 
-        records = [r for r in (batch.get("records") or [])]
+        agreed, conflicting = _agreed(valid)
+        for branch_id, (position, parsed) in sorted(agreed.items()):
+            declared[branch_id] = parsed[2:]
+            result.coverage_declarations.append(CoverageDeclaration(
+                *parsed, batch_id, position, ingested_at))
+        invalid += [(p, _Reject(Reason.COVERAGE_CONFLICT)) for p in conflicting]
+        for position, exc in sorted(invalid, key=lambda pair: pair[0]):
+            result.rejections.append(Rejection(None, batch_id, exc.reason, exc.detail, position,
+                                               "coverage", ingested_at))
+
+        records = list(batch.get("records") or [])
         # Sales first, so a return may reference a sale in the same batch.
-        ordered = [r for r in records if isinstance(r, dict) and r.get("record_type") != "return"] \
-            + [r for r in records if isinstance(r, dict) and r.get("record_type") == "return"]
-        for position in (i for i, r in enumerate(records) if not isinstance(r, dict)):
-            result.rejections.append(Rejection(None, batch_id, Reason.MISSING_FIELD,
-                                               f"record at position {position} is not an object"))
-        for raw_record in ordered:
+        indexed = [(i, r) for i, r in enumerate(records) if isinstance(r, dict)]
+        ordered = sorted(indexed, key=lambda pair: pair[1].get("record_type") == "return")
+        for position, entry in enumerate(records):
+            if not isinstance(entry, dict):
+                result.rejections.append(Rejection(None, batch_id, Reason.MISSING_FIELD,
+                                                   "record is not an object", position,
+                                                   "record", ingested_at))
+        for position, raw_record in ordered:
             record_id = raw_record.get("record_id")
             rid = record_id if isinstance(record_id, str) else None
             try:
@@ -356,7 +494,8 @@ def validate_dataset(raw: dict, as_of: datetime | None = None) -> ConformanceRes
                         and record.original_sale_id not in sales:
                     raise _Reject(Reason.UNRESOLVED_REFERENCE, str(record.original_sale_id))
             except _Reject as exc:
-                result.rejections.append(Rejection(rid, batch_id, exc.reason, exc.detail))
+                result.rejections.append(Rejection(rid, batch_id, exc.reason, exc.detail, position,
+                                                   "record", ingested_at))
                 if rid is not None:
                     rejected_in[rid] = batch_id
                 continue
@@ -370,5 +509,6 @@ def validate_dataset(raw: dict, as_of: datetime | None = None) -> ConformanceRes
                                              batch_id, f"earlier rejected in {rejected_in[record.record_id]}"))
             result.accepted.append(record)
 
+    apply_coverage(result)
     result.snapshot_id = f"{result.dataset_id}@{last_batch or 'empty'}"
     return result

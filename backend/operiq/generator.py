@@ -11,6 +11,11 @@ Two outputs are kept strictly apart (ADR-0005, engineering expectations):
 - the **ground truth** and manifest (seed, scenario, injected deviation),
   which are written to a separate location and never read by the pipeline.
 
+Coverage: each nightly batch declares every branch complete through the previous
+day, up to the last generated day. A few sales are deliberately late, so they can
+arrive after their day was declared complete: a declaration is the source's
+assertion, not a guarantee (Q-S9).
+
 Scenario ``sales_shortfall``: the first configured branch loses a share of its
 transactions on several days of the final week. The other branch is an
 unaffected control. Milestone 1 injects the shortfall as reduced transaction
@@ -27,7 +32,7 @@ from decimal import Decimal
 
 from . import config, timeutil
 
-GENERATOR_VERSION = "0.1.0"
+GENERATOR_VERSION = "0.2.0"
 SCENARIO_NAME = "sales_shortfall"
 
 # Fixed synthetic catalogue (price per unit, in the synthetic currency).
@@ -169,13 +174,18 @@ def generate(cfg: GeneratorConfig = GeneratorConfig()) -> tuple[dict, dict]:
 
             returnable.extend(todays_prompt_sales)
 
+    nightly = {cfg.start + timedelta(days=k) for k in range(1, 7 * cfg.weeks + 1)}
     batches = []
-    for ingest_day in sorted(by_ingest_day):
-        records = sorted(by_ingest_day[ingest_day], key=lambda r: r["record_id"])
+    for ingest_day in sorted(nightly | set(by_ingest_day)):
+        records = sorted(by_ingest_day.get(ingest_day, []), key=lambda r: r["record_id"])
+        through = min(ingest_day - timedelta(days=1), cfg.end).isoformat()
         batches.append({
             "batch_id": f"BATCH-{ingest_day.isoformat()}",
             "ingested_at": timeutil.format_instant(
                 datetime.combine(ingest_day, time(3, 0), tzinfo=timezone.utc)),
+            "coverage": [{"branch_id": b, "data_group": config.SALES_AND_RETURNS,
+                          "start_date": cfg.start.isoformat(), "complete_through": through}
+                         for b, _ in cfg.branches],
             "records": records,
         })
 
@@ -185,9 +195,6 @@ def generate(cfg: GeneratorConfig = GeneratorConfig()) -> tuple[dict, dict]:
         "synthetic": True,
         "currency": config.SYNTHETIC_CURRENCY,
         "branches": [{"branch_id": b, "timezone": z} for b, z in cfg.branches],
-        "coverage": [{"branch_id": b, "data_group": config.SALES_AND_RETURNS,
-                      "start_date": cfg.start.isoformat(),
-                      "complete_through": cfg.end.isoformat()} for b, _ in cfg.branches],
         "batch_order": [b["batch_id"] for b in batches],
         "batches": batches,
     }

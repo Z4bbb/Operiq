@@ -13,6 +13,11 @@ Method:
   an unusable spread: "no reliable baseline" (never a guess).
 - Upward deviations are reported but not investigated.
 
+Two layers are kept apart. Data readiness: a week that is not entirely inside
+declared coverage is ``monitored_week_incomplete`` and nothing is computed.
+Statistical eligibility: a covered week without enough history or a usable
+spread is ``no_reliable_baseline``.
+
 PROVISIONAL (not specified by the ADR): ``error_weeks`` and the zero-spread
 rule (spread of exactly zero makes the score undefined, so no reliable
 baseline). Thresholds are placeholders until tuned on the development world.
@@ -24,9 +29,11 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 
+from . import timeutil
 from .config import AnalyticsConfig
 
-NO_RELIABLE_BASELINE = "no_reliable_baseline"
+MONITORED_WEEK_INCOMPLETE = "monitored_week_incomplete"  # data readiness
+NO_RELIABLE_BASELINE = "no_reliable_baseline"  # statistical eligibility
 WITHIN_EXPECTATION = "within_expectation"
 DOWNWARD_DEVIATION = "downward_deviation"
 UPWARD_DEVIATION = "upward_deviation"
@@ -50,10 +57,6 @@ def scaled_mad(values, scale: Decimal) -> Decimal:
     return median([abs(v - centre) for v in values]) * scale
 
 
-def first_monday_on_or_after(day: date) -> date:
-    return day + timedelta(days=(-day.weekday()) % 7)
-
-
 @dataclass
 class WeekExpectation:
     week_start: date
@@ -71,7 +74,7 @@ class DetectionResult:
     status: str
     week_start: date
     reason: str = ""
-    history_weeks: int = 0
+    history_weeks: int | None = 0  # None when the week was not assessed
     current: WeekExpectation | None = None
     errors: list = field(default_factory=list)  # WeekExpectation, most recent first
     spread: Decimal | None = None
@@ -102,11 +105,12 @@ def expectation_for_week(series: dict, week_start: date, cfg: AnalyticsConfig) -
     return WeekExpectation(week_start, actual, expected, per_weekday)
 
 
-def detect(series: dict, coverage_start: date, coverage_through: date, week_start: date,
-           cfg: AnalyticsConfig) -> DetectionResult:
+def detect(series: dict, coverage_start: date | None, coverage_through: date | None,
+           week_start: date, cfg: AnalyticsConfig) -> DetectionResult:
     """Classify the Monday-to-Sunday week starting ``week_start``.
 
-    ``series`` must hold a value for every date in the declared coverage.
+    ``series`` must hold a value for every date in the effective coverage. Both
+    bounds are ``None`` when nothing has been declared.
     """
     if week_start.weekday() != 0:
         raise ValueError("week_start must be a Monday")
@@ -114,9 +118,16 @@ def detect(series: dict, coverage_start: date, coverage_through: date, week_star
     def no_baseline(reason: str, history: int = 0) -> DetectionResult:
         return DetectionResult(NO_RELIABLE_BASELINE, week_start, reason, history_weeks=history)
 
-    first_monday = first_monday_on_or_after(coverage_start)
-    if week_start < first_monday or week_start + timedelta(days=6) > coverage_through:
-        return no_baseline("monitored week is not fully inside declared coverage")
+    if coverage_start is None:
+        return DetectionResult(MONITORED_WEEK_INCOMPLETE, week_start,
+                               "no coverage has been declared for this branch",
+                               history_weeks=None)
+    if week_start < coverage_start or week_start + timedelta(days=6) > coverage_through:
+        return DetectionResult(MONITORED_WEEK_INCOMPLETE, week_start,
+                               "monitored week is not fully inside declared coverage "
+                               f"({coverage_start} to {coverage_through})",
+                               history_weeks=None)
+    first_monday = timeutil.complete_weeks(coverage_start, coverage_through)[0]
 
     history = (week_start - first_monday).days // 7  # complete weeks before the week
     if history < cfg.min_history_weeks:

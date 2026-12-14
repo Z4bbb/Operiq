@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from .detector import (DOWNWARD_DEVIATION, NO_RELIABLE_BASELINE, UPWARD_DEVIATION,
-                       WITHIN_EXPECTATION)
+from .detector import (DOWNWARD_DEVIATION, MONITORED_WEEK_INCOMPLETE, NO_RELIABLE_BASELINE,
+                       UPWARD_DEVIATION, WITHIN_EXPECTATION)
 from .evidence import evidence_by_id
 
 _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -23,6 +23,7 @@ def render_report(package: dict) -> str:
     ev = evidence_by_id(package)
     ds, det, conf = ev["EV-DATASET"], ev["EV-DETECTION"], ev["EV-CONFORMANCE"]
     cur = ev.get("EV-WEEK")
+    cov = ev["EV-COVERAGE"]
     cur_ccy = ds["currency"]
     status = package["status"]
     out = [
@@ -36,7 +37,11 @@ def render_report(package: dict) -> str:
         "## Finding",
         "",
     ]
-    if status == NO_RELIABLE_BASELINE:
+    if status == MONITORED_WEEK_INCOMPLETE:
+        out += ["**Insufficient data.** The week was not assessed, so this report says nothing "
+                "about whether net sales rose or fell. Activity on these dates is unknown, not "
+                f"zero: {', '.join(cov['uncovered_dates'])}. [EV-COVERAGE]"]
+    elif status == NO_RELIABLE_BASELINE:
         out += [f"No reliable baseline for this week, so no deviation can be judged. "
                 f"Reason: {det['reason']}. [EV-DETECTION]"]
     elif status == WITHIN_EXPECTATION:
@@ -69,10 +74,16 @@ def render_report(package: dict) -> str:
                         f"{cur_ccy}, which is material relative to this week's expectation. The "
                         "bias is reported only; it was not applied to the baseline. [EV-DETECTION]"]
 
+    declared = (f"{cov['start_date']} to {cov['complete_through']} "
+                f"({cov['complete_weeks']} complete weeks)" if cov["start_date"] else "none declared")
     out += ["", "## Data quality", "",
+            f"Sales and returns coverage as of this run: {declared}. [EV-COVERAGE]",
             f"Accepted {conf['records_accepted']} records; rejected {conf['records_rejected']}. "
-            f"Batches included {conf['batches_included']}, "
-            f"ingested after the as-of time {conf['batches_after_as_of']}. [EV-CONFORMANCE]"]
+            f"Batches included {conf['batches_included']}, rejected "
+            f"{len(conf['batches_rejected'])}. [EV-CONFORMANCE]"]
+    if conf["batches_rejected"]:
+        out += ["**Rejected batches (their records are not counted):** "
+                + "; ".join(conf["batches_rejected"]) + ". [EV-CONFORMANCE]"]
     if conf["rejections_by_reason"]:
         out += ["Rejections by reason: " + ", ".join(
             f"{k}: {v}" for k, v in conf["rejections_by_reason"].items()) + "."]

@@ -35,20 +35,30 @@ def ret(record_id="R1", branch="B1", event_at="2026-03-03T10:00:00Z", refund="5.
     return record
 
 
-def batch(batch_id, ingested_at, *records):
-    return {"batch_id": batch_id, "ingested_at": ingested_at, "records": list(records)}
+def declare(start, through, branch="B1", group=config.SALES_AND_RETURNS):
+    return {"branch_id": branch, "data_group": group, "start_date": start, "complete_through": through}
+
+
+def batch(batch_id, ingested_at, *records, coverage=None):
+    entry = {"batch_id": batch_id, "ingested_at": ingested_at, "records": list(records)}
+    if coverage is not None:
+        entry["coverage"] = list(coverage)
+    return entry
 
 
 def dataset(*batches, branches=None, coverage=None, **header):
+    """A dataset. When no batch says anything about coverage, the first batch
+    declares ``coverage`` (default: B1 for 2026)."""
+    batches = copy.deepcopy(list(batches))
+    if batches and not any("coverage" in b for b in batches):
+        batches[0]["coverage"] = coverage if coverage is not None else [
+            declare("2026-01-05", "2026-12-27")]
     base = {
         "dataset_id": "SYN-TEST", "contract_version": config.CONTRACT_VERSION,
         "synthetic": True, "currency": config.SYNTHETIC_CURRENCY,
         "branches": branches if branches is not None else [{"branch_id": "B1", "timezone": "Europe/Lisbon"}],
-        "coverage": coverage if coverage is not None else [{
-            "branch_id": "B1", "data_group": config.SALES_AND_RETURNS,
-            "start_date": "2026-01-05", "complete_through": "2026-12-27"}],
         "batch_order": [b["batch_id"] for b in batches],
-        "batches": list(batches),
+        "batches": batches,
     }
     base.update(header)
     return copy.deepcopy(base)

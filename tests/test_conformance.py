@@ -32,13 +32,6 @@ class Header(unittest.TestCase):
             "invalid zone": {"branches": [{"branch_id": "B1", "timezone": "Nowhere/Land"}]},
             "no branches": {"branches": []},
             "duplicate branch": {"branches": [{"branch_id": "B1", "timezone": "Europe/Lisbon"}] * 2},
-            "no coverage": {"coverage": []},
-            "coverage ends before start": {"coverage": [{
-                "branch_id": "B1", "data_group": "sales_and_returns",
-                "start_date": "2026-02-01", "complete_through": "2026-01-01"}]},
-            "unsupported coverage group": {"coverage": [{
-                "branch_id": "B1", "data_group": "inventory_movements",
-                "start_date": "2026-01-01", "complete_through": "2026-02-01"}]},
         }
         for name, change in cases.items():
             with self.subTest(name):

@@ -15,7 +15,7 @@ from decimal import ROUND_HALF_EVEN, Decimal
 from . import __version__, config, timeutil
 from .detector import DetectionResult
 
-PACKAGE_VERSION = "m1-1"
+PACKAGE_VERSION = "m1-2"
 _CENT = Decimal("0.01")
 
 
@@ -29,8 +29,9 @@ def _ratio(value: Decimal | None, places: str = "0.01") -> str | None:
 
 def build_package(*, conformance, branch_id: str, detection: DetectionResult, series: dict,
                   contribs: dict, cfg: config.AnalyticsConfig, input_sha256: str) -> dict:
-    cov_start, cov_through = conformance.coverage[branch_id]
+    bounds = conformance.coverage.get(branch_id)
     week = detection.week_start
+    week_dates = [week + timedelta(days=i) for i in range(7)]
     items: list = []
 
     def add(evidence_id: str, kind: str, **data) -> str:
@@ -42,9 +43,21 @@ def build_package(*, conformance, branch_id: str, detection: DetectionResult, se
         synthetic=conformance.synthetic, currency=config.SYNTHETIC_CURRENCY,
         as_of=timeutil.format_instant(conformance.as_of) if conformance.as_of else None,
         branch_id=branch_id, branch_timezone=conformance.branches[branch_id],
-        coverage={"start_date": cov_start.isoformat(), "complete_through": cov_through.isoformat()},
         input_sha256=input_sha256)
-    add("EV-CONFORMANCE", "conformance", **conformance.summary())
+    summary = conformance.summary()
+    # Batches outside the as-of view must not influence an as-of result.
+    del summary["batches_after_as_of"]
+    add("EV-CONFORMANCE", "conformance", **summary)
+    add("EV-COVERAGE", "coverage", data_group=config.SALES_AND_RETURNS,
+        start_date=bounds[0].isoformat() if bounds else None,
+        complete_through=bounds[1].isoformat() if bounds else None,
+        complete_weeks=conformance.complete_weeks[branch_id],
+        uncovered_dates=[d.isoformat() for d in week_dates
+                         if not bounds or not bounds[0] <= d <= bounds[1]],
+        declarations=[{"batch_id": d.batch_id, "start_date": d.start_date.isoformat(),
+                       "complete_through": d.complete_through.isoformat(),
+                       "ingested_at": timeutil.format_instant(d.ingested_at)}
+                      for d in conformance.coverage_declarations if d.branch_id == branch_id])
 
     if detection.current is not None:
         cur = detection.current

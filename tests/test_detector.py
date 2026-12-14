@@ -101,7 +101,7 @@ class Eligibility(unittest.TestCase):
     def test_week_outside_declared_coverage(self):
         series, start, through = week_series(varied_weeks(20))
         late = detector.detect(series, start, through, date(2026, 1, 5) + timedelta(weeks=20), AnalyticsConfig())
-        self.assertEqual(late.status, detector.NO_RELIABLE_BASELINE)
+        self.assertEqual(late.status, detector.MONITORED_WEEK_INCOMPLETE)
         self.assertIn("coverage", late.reason)
 
     def test_week_start_must_be_a_monday(self):
